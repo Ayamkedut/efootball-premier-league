@@ -90,6 +90,9 @@ export default function App() {
   const [admin,setAdmin] = useState(false);
   const [email,setEmail] = useState('');
   const [password,setPassword] = useState('');
+  const [recoveryMode,setRecoveryMode] = useState(false);
+  const [newPassword,setNewPassword] = useState('');
+  const [confirmPassword,setConfirmPassword] = useState('');
   const [notice,setNotice] = useState('Preview mode — connect Supabase to enable persistent public and admin data.');
   const [loading,setLoading] = useState(false);
   const [mobileOpen,setMobileOpen] = useState(false);
@@ -110,7 +113,10 @@ export default function App() {
   useEffect(() => {
     if (!supabase) return;
     supabase.auth.getSession().then(({data}) => { setSession(data.session); setAdmin(!!data.session); });
-    const {data:{subscription}} = supabase.auth.onAuthStateChange((_event,s) => { setSession(s); setAdmin(!!s); });
+    const {data:{subscription}} = supabase.auth.onAuthStateChange((event,s) => {
+      setSession(s); setAdmin(!!s);
+      if (event === 'PASSWORD_RECOVERY') { setRecoveryMode(true); setPage('admin'); setNotice('Choose a new password for your EPL administrator account.'); }
+    });
     loadData();
     return () => subscription.unsubscribe();
   },[]);
@@ -140,7 +146,24 @@ export default function App() {
     const {error} = await supabase.auth.signInWithPassword({email,password});
     setNotice(error ? error.message : 'Admin signed in.');
   }
-  async function signOut() { if (supabase) await supabase.auth.signOut(); setAdmin(false); setSession(null); }
+  async function sendPasswordReset(e) {
+    e.preventDefault();
+    if (!supabase) return setNotice('Connect Supabase first.');
+    if (!email.trim()) return setNotice('Enter your admin email address first.');
+    const {error} = await supabase.auth.resetPasswordForEmail(email.trim(), {redirectTo: window.location.origin});
+    setNotice(error ? error.message : 'Password reset email sent. Open the newest email to continue.');
+  }
+  async function saveNewPassword(e) {
+    e.preventDefault();
+    if (newPassword.length < 8) return setNotice('Use a password with at least 8 characters.');
+    if (newPassword !== confirmPassword) return setNotice('The passwords do not match.');
+    const {error} = await supabase.auth.updateUser({password:newPassword});
+    if (error) return setNotice(error.message);
+    setRecoveryMode(false); setNewPassword(''); setConfirmPassword(''); setPassword('');
+    setNotice('Password updated successfully. You can now use your new password to sign in.');
+    await supabase.auth.signOut(); setAdmin(false); setSession(null);
+  }
+  async function signOut() { if (supabase) await supabase.auth.signOut(); setAdmin(false); setSession(null); setRecoveryMode(false); }
 
   async function addPlayer(e) {
     e.preventDefault(); if (!newPlayer.trim()) return;
@@ -227,7 +250,7 @@ export default function App() {
         {page==='fixtures' && <><div className="section-heading"><div><h3>Match Schedule</h3><p>Randomized double round-robin fixtures</p></div>{admin&&<button className="primary-btn" onClick={generate}><RefreshCw size={15}/> Generate fixtures</button>}</div><div className="filter-row"><label>Matchweek</label><select value={filterWeek} onChange={e=>setFilterWeek(e.target.value)}><option value="all">All matchweeks</option>{[...new Set(fixtures.map(f=>f.matchweek))].sort((a,b)=>a-b).map(w=><option key={w} value={w}>Matchweek {w}</option>)}</select></div><MatchList fixtures={filtered} playerMap={playerMap} admin={admin} onEdit={setEditing}/></>}
         {page==='results' && <><div className="section-heading"><div><h3>Match Results</h3><p>Confirmed scores from the league</p></div></div><MatchList fixtures={fixtures.filter(f=>f.status==='completed').slice().reverse()} playerMap={playerMap}/></>}
         {page==='players' && <><div className="section-heading"><div><h3>Registered Players</h3><p>{players.length} competitors in the league</p></div></div>{admin&&<form className="add-form" onSubmit={addPlayer}><input value={newPlayer} onChange={e=>setNewPlayer(e.target.value)} placeholder="Player name" required/><input value={newTeam} onChange={e=>setNewTeam(e.target.value)} placeholder="Team name"/><button className="primary-btn"><Plus size={16}/> Add player</button></form>}<div className="player-grid">{players.map((p,i)=><div className="player-card" key={p.id}><div className="player-avatar">{p.name.slice(0,1).toUpperCase()}</div><div><b>{p.name}</b><span>{p.team_name||'Unassigned'}</span></div><strong>#{String(i+1).padStart(2,'0')}</strong>{admin&&<button className="danger-link" onClick={()=>removePlayer(p)}>Remove</button>}</div>)}</div></>}
-        {page==='admin' && <div className="admin-layout"><div className="panel"><div className="panel-title"><ShieldCheck/><div><h3>Administrator Access</h3><p>Restricted league management</p></div></div>{admin?<div className="success-state">You are signed in as an administrator.<button className="outline-btn" onClick={signOut}>Sign out</button></div>:<form className="login-form" onSubmit={signIn}><label>Email address</label><input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="admin@example.com"/><label>Password</label><input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Your admin password"/><button className="primary-btn"><LogIn size={16}/> Sign in</button>{!connected&&<small>Supabase setup is required to activate secure admin login.</small>}</form>}</div>
+        {page==='admin' && <div className="admin-layout"><div className="panel"><div className="panel-title"><ShieldCheck/><div><h3>{recoveryMode?'Set a new password':'Administrator Access'}</h3><p>{recoveryMode?'Update your administrator password':'Restricted league management'}</p></div></div>{recoveryMode?<form className="login-form" onSubmit={saveNewPassword}><label>New password</label><input type="password" autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} minLength={8} required placeholder="At least 8 characters"/><label>Confirm new password</label><input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} minLength={8} required placeholder="Enter it again"/><button className="primary-btn"><Save size={16}/> Update password</button></form>:admin?<div className="success-state">You are signed in as an administrator.<button className="outline-btn" onClick={signOut}>Sign out</button></div>:<><form className="login-form" onSubmit={signIn}><label>Email address</label><input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="admin@example.com"/><label>Password</label><input type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="Your admin password"/><button className="primary-btn"><LogIn size={16}/> Sign in</button>{!connected&&<small>Supabase setup is required to activate secure admin login.</small>}</form><form className="login-form" onSubmit={sendPasswordReset}><button type="submit" className="text-btn">Forgot password? Send reset email</button></form></>}</div>
           {admin&&<><div className="panel"><h3>Season management</h3><form className="add-form" onSubmit={createSeason}><input value={seasonName} onChange={e=>setSeasonName(e.target.value)} placeholder="New season name" required/><button className="primary-btn"><Plus size={16}/> Create season</button></form><p className="muted">Previous season records remain stored when you create a new season.</p></div><div className="panel"><h3>League settings</h3><label>League name</label><input value={leagueName} onChange={e=>setLeagueName(e.target.value)}/><p className="muted">Persistent league settings can be added to the database in the next setup step.</p></div></>}
         </div>}
       </div>
